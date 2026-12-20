@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panadería</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#faf7f2;color:#2b2118}
+header{background:#7a4a1e;color:#fff;padding:18px 16px}
+h1{margin:0;font-size:22px}
+h2{font-size:18px;margin:24px 0 4px}
+.sub{font-size:13px;opacity:.85;margin-top:4px}
+main{padding:12px 16px 40px;max-width:520px;margin:auto}
+.item{background:#fff;border-radius:12px;padding:12px 14px;margin:10px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.bloque{display:block}
+.nom{font-size:16px;margin-bottom:4px}
+.badge{display:inline-block;font-size:13px;padding:3px 10px;border-radius:20px;white-space:nowrap}
+.ok{background:#e3f4dc;color:#2e6a12}.poco{background:#fdf0d2;color:#8a5a00}.no{background:#fbe2e2;color:#9b2323}
+.ctr{display:flex;align-items:center;gap:8px}
+.ctr button{width:42px;height:42px;border-radius:50%;border:1px solid #d8c8b5;background:#fff;font-size:22px;line-height:1;color:#2b2118}
+.qty{min-width:64px;text-align:center;font-weight:600;font-size:15px}
+.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;margin-top:10px;text-align:center;text-decoration:none}
+.btn:disabled{opacity:.6}
+.wa{background:#25d366;color:#fff}
+.res{background:#7a4a1e;color:#fff}
+.sec{background:#fff;border:1px solid #d8c8b5;color:#2b2118}
+.fila{display:flex;gap:8px}.fila .btn{margin-top:8px}
+input{width:100%;padding:12px;font-size:16px;border:1px solid #d8c8b5;border-radius:10px;margin-top:6px}
+label{display:block;margin-top:12px;font-size:14px}
+.err{color:#b00020;font-size:14px;min-height:18px;margin-top:6px}
+.muted{color:#7a6a5a;font-size:13px}
+.pre{white-space:pre-line}
+</style>
+</head>
+<body>
+<header><h1 id="titulo">Panadería</h1><div class="sub" id="upd">Cargando…</div></header>
+<main>
+  <div id="login" hidden>
+    <label>Clave del panadero<input id="pin" type="password"></label>
+    <button class="btn sec" id="entrar">Entrar</button>
+    <div class="err" id="errPin"></div>
+  </div>
+
+  <div id="lista"></div>
+
+  <div id="pedido" hidden>
+    <h2>Reservá tu pedido</h2>
+    <p class="muted">Elegí cantidades con + y −. Al reservar, te lo apartamos.</p>
+    <label>Tu nombre<input id="cli" autocomplete="name"></label>
+    <label>¿A qué hora pasás a buscarlo? (opcional)<input id="hora" placeholder="Ej: 18:30"></label>
+    <div class="err" id="errPed" aria-live="polite"></div>
+    <button class="btn res" id="enviar">Reservar</button>
+    <button class="btn sec" id="consultar">Hacer una consulta por WhatsApp</button>
+  </div>
+
+  <div id="listo" hidden>
+    <div class="item bloque">
+      <div class="nom">¡Listo! Reserva N° <span id="nro"></span></div>
+      <p class="pre" id="det"></p>
+      <p class="muted">Ya te lo apartamos. Mandanos un WhatsApp así te confirmamos:</p>
+      <a class="btn wa" id="walink" target="_blank" rel="noopener">Avisar por WhatsApp</a>
+      <button class="btn sec" id="otra">Hacer otra reserva</button>
+    </div>
+  </div>
+</main>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbwkrb4DCgcU6TuSgI2uKF89Ls0Tbkf4Rnud1ojaWLCN0i9gyppm6qV8bPFZw-50Tg/exec';
+
+const ADMIN = new URLSearchParams(location.search).get('admin') === '1';
+const TXT = {ok:'Hay', poco:'Queda poco', no:'Agotado'};
+const $ = id => document.getElementById(id);
+const r1 = v => Math.round(v * 10) / 10;
+let pin = '', items = [], pedido = {}, ult = '', reservas = [], WA = '';
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function est(it){return it.cantidad<=0?'no':it.cantidad<=it.poco?'poco':'ok';}
+function hora(a){ult=a;$('upd').textContent=a?'Actualizado: '+a+' hs':(ADMIN?'Modo panadero':'Stock aproximado');}
+function waUrl(txt){return 'https://wa.me/'+WA+'?text='+encodeURIComponent(txt);}
+function cabecera(d){
+  if (d.nombre) { $('titulo').textContent = d.nombre; document.title = d.nombre + (ADMIN ? ' · Panadero' : ''); }
+  if (d.whatsapp) WA = d.whatsapp;
+}
+
+async function api(datos){
+  let r;
+  try { r = await fetch(API, {method:'POST', body: JSON.stringify(datos)}); }
+  catch (e) { throw new Error('No hay conexión. Probá de nuevo.'); }
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.datos;
+}
+
+function cargar(){
+  if (ADMIN) {
+    if (!pin) return;
+    api({accion:'admin', pin}).then(dibujarAdmin).catch(err=>{
+      if (/clave/i.test(err.message)) {
+        try{localStorage.removeItem('pin')}catch(e){}
+        pin=''; $('lista').innerHTML=''; $('login').hidden=false;
+        $('errPin').textContent='Clave incorrecta';
+      }
+    });
+  } else {
+    api({accion:'stock'}).then(dibujarCliente).catch(()=>{
+      if (!items.length) $('upd').textContent='No se pudo cargar. Revisá tu conexión.';
+    });
+  }
+}
+
+function dibujarCliente(d){
+  cabecera(d); items = d.items; hora(d.actualizado);
+  items.forEach(it=>{ if (it.estado==='no') delete pedido[it.nombre]; });
+  $('lista').innerHTML = items.map((it,k)=>{
+    const q = pedido[it.nombre] || 0;
+    const ctr = it.estado==='no' ? '' :
+      `<div class="ctr"><button data-k="${k}" data-d="-1" aria-label="Menos ${esc(it.nombre)}">−</button>
+       <span class="qty">${q ? r1(q)+' '+esc(it.unidad) : '—'}</span>
+       <button data-k="${k}" data-d="1" aria-label="Más ${esc(it.nombre)}">+</button></div>`;
+    return `<div class="item"><div><div class="nom">${esc(it.nombre)}</div>
+            <span class="badge ${it.estado}">${TXT[it.estado]}</span></div>${ctr}</div>`;
+  }).join('');
+  if ($('listo').hidden) $('pedido').hidden = false;
+}
+
+function dibujarAdmin(d){
+  cabecera(d); $('login').hidden = true; items = d.items; reservas = d.reservas || []; hora(d.actualizado);
+  let html = items.map((it,k)=>
+    `<div class="item"><div><div class="nom">${esc(it.nombre)}</div>
+     <span class="badge ${est(it)}">${TXT[est(it)]}</span></div>
+     <div class="ctr"><button data-k="${k}" data-d="-1" aria-label="Restar ${esc(it.nombre)}">−</button>
+     <span class="qty">~${r1(it.cantidad)} ${esc(it.unidad)}</span>
+     <button data-k="${k}" data-d="1" aria-label="Sumar ${esc(it.nombre)}">+</button></div></div>`
+  ).join('');
+  html += `<h2>Reservas pendientes (${reservas.length})</h2>`;
+  html += reservas.length ? reservas.map(r=>
+    `<div class="item bloque"><div class="nom">N° ${Number(r.id)} · ${esc(r.nombre)}</div>
+     <div class="muted">${esc(r.fecha)}${r.retira ? ' · retira ' + esc(r.retira) : ''}</div>
+     <div class="pre" style="margin:8px 0">${esc(r.detalle)}</div>
+     <div class="fila"><button class="btn sec" data-res="${Number(r.id)}" data-acc="entregar">Entregada</button>
+     <button class="btn sec" data-res="${Number(r.id)}" data-acc="cancelar">Cancelar</button></div></div>`
+  ).join('') : '<p class="muted">No hay reservas pendientes.</p>';
+  html += '<p class="muted">Para agregar o cambiar productos, editá la hoja "Stock" en Google Sheets.</p>';
+  $('lista').innerHTML = html;
+}
+
+$('lista').addEventListener('click', e=>{
+  const rb = e.target.closest('button[data-res]');
+  if (rb) {
+    const id = Number(rb.dataset.res), acc = rb.dataset.acc;
+    if (acc==='cancelar' && !confirm('¿Cancelar la reserva N° '+id+'? El pan vuelve al stock.')) return;
+    rb.disabled = true;
+    api({accion:'marcar', pin, id, acc}).then(dibujarAdmin)
+      .catch(err=>{ alert(err.message); cargar(); });
+    return;
+  }
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  const it = items[b.dataset.k], d = Number(b.dataset.d);
+  if (ADMIN) {
+    it.cantidad = Math.max(0, r1(it.cantidad + it.paso*d));
+    dibujarAdmin({items, reservas, actualizado: ult});
+    api({accion:'cambiar', pin, fila: it.fila, delta: d}).then(dibujarAdmin)
+      .catch(err=>{ alert('No se pudo guardar: '+err.message); cargar(); });
+  } else {
+    pedido[it.nombre] = Math.max(0, r1((pedido[it.nombre]||0) + it.paso*d));
+    dibujarCliente({items, actualizado: ult});
+  }
+});
+
+if (ADMIN) {
+  try{pin=localStorage.getItem('pin')||''}catch(e){}
+  if (pin) cargar(); else { $('login').hidden=false; $('upd').textContent='Modo panadero'; }
+  setInterval(cargar, 30000);
+  $('entrar').onclick = ()=>{
+    pin = $('pin').value.trim();
+    if (!pin) { $('errPin').textContent='Escribí la clave'; return; }
+    $('errPin').textContent='';
+    try{localStorage.setItem('pin',pin)}catch(e){}
+    cargar();
+  };
+  $('pin').oninput = ()=> $('errPin').textContent='';
+} else {
+  cargar();
+  setInterval(cargar, 60000);
+  $('enviar').onclick = ()=>{
+    const lista = items.filter(it=>pedido[it.nombre]>0)
+      .map(it=>({nombre: it.nombre, cantidad: pedido[it.nombre]}));
+    const nom = $('cli').value.trim(), h = $('hora').value.trim();
+    if (!lista.length) { $('errPed').textContent='Elegí al menos un producto con el +'; return; }
+    if (!nom) { $('errPed').textContent='Escribí tu nombre'; return; }
+    $('errPed').textContent='';
+    const b = $('enviar'); b.disabled = true; b.textContent = 'Reservando…';
+    api({accion:'reservar', nombre: nom, retira: h, pedido: lista}).then(r=>{
+      b.disabled = false; b.textContent = 'Reservar';
+      pedido = {};
+      $('nro').textContent = r.id;
+      $('det').textContent = r.detalle;
+      $('walink').href = waUrl(`¡Hola! Hice la reserva N° ${r.id}:\n${r.detalle}\nA nombre de: ${nom}` + (h ? `\nPaso a buscarlo: ${h}` : ''));
+      $('pedido').hidden = true; $('listo').hidden = false;
+      $('listo').scrollIntoView({behavior:'smooth'});
+      cargar();
+    }).catch(err=>{
+      b.disabled = false; b.textContent = 'Reservar';
+      $('errPed').textContent = err.message;
+      cargar();
+    });
+  };
+  $('otra').onclick = ()=>{ $('listo').hidden = true; $('pedido').hidden = false; window.scrollTo(0,0); };
+  $('consultar').onclick = ()=> window.open(waUrl('¡Hola! Quería hacer una consulta: '), '_blank');
+  ['cli','hora'].forEach(id=> $(id).oninput = ()=> $('errPed').textContent='');
+}
+</script>
+</body>
+</html>
