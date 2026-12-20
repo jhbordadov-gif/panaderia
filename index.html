@@ -73,11 +73,13 @@ const TXT = {ok:'Hay', poco:'Queda poco', no:'Agotado'};
 const $ = id => document.getElementById(id);
 const r1 = v => Math.round(v * 10) / 10;
 let pin = '', items = [], pedido = {}, ult = '', reservas = [], WA = '';
+let pend = {}, enviando = false, timer = null;
 
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function est(it){return it.cantidad<=0?'no':it.cantidad<=it.poco?'poco':'ok';}
 function hora(a){ult=a;$('upd').textContent=a?'Actualizado: '+a+' hs':(ADMIN?'Modo panadero':'Stock aproximado');}
 function waUrl(txt){return 'https://wa.me/'+WA+'?text='+encodeURIComponent(txt);}
+function hayPendientes(){return enviando || Object.keys(pend).length > 0;}
 function cabecera(d){
   if (d.nombre) { $('titulo').textContent = d.nombre; document.title = d.nombre + (ADMIN ? ' · Panadero' : ''); }
   if (d.whatsapp) WA = d.whatsapp;
@@ -94,8 +96,8 @@ async function api(datos){
 
 function cargar(){
   if (ADMIN) {
-    if (!pin) return;
-    api({accion:'admin', pin}).then(dibujarAdmin).catch(err=>{
+    if (!pin || hayPendientes()) return;
+    api({accion:'admin', pin}).then(d=>{ if (!hayPendientes()) dibujarAdmin(d); }).catch(err=>{
       if (/clave/i.test(err.message)) {
         try{localStorage.removeItem('pin')}catch(e){}
         pin=''; $('lista').innerHTML=''; $('login').hidden=false;
@@ -145,23 +147,47 @@ function dibujarAdmin(d){
   $('lista').innerHTML = html;
 }
 
+function encolar(it, d){
+  if (d < 0 && it.cantidad <= 0) return;
+  it.cantidad = Math.max(0, r1(it.cantidad + it.paso*d));
+  pend[it.fila] = (pend[it.fila] || 0) + d;
+  if (pend[it.fila] === 0) delete pend[it.fila];
+  dibujarAdmin({items, reservas, actualizado: ult});
+  $('upd').textContent = 'Guardando…';
+  clearTimeout(timer); timer = setTimeout(mandar, 600);
+}
+
+function mandar(){
+  if (enviando) return;
+  const filas = Object.keys(pend);
+  if (!filas.length) { hora(ult); return; }
+  const fila = filas[0], delta = pend[fila];
+  delete pend[fila];
+  enviando = true;
+  api({accion:'cambiar', pin, fila: Number(fila), delta}).then(d=>{
+    enviando = false;
+    if (Object.keys(pend).length) mandar(); else dibujarAdmin(d);
+  }).catch(err=>{
+    enviando = false; pend = {};
+    alert('No se pudo guardar: ' + err.message + '\nRevisá los números en pantalla.');
+    cargar();
+  });
+}
+
 $('lista').addEventListener('click', e=>{
   const rb = e.target.closest('button[data-res]');
   if (rb) {
     const id = Number(rb.dataset.res), acc = rb.dataset.acc;
     if (acc==='cancelar' && !confirm('¿Cancelar la reserva N° '+id+'? El pan vuelve al stock.')) return;
     rb.disabled = true;
-    api({accion:'marcar', pin, id, acc}).then(dibujarAdmin)
+    api({accion:'marcar', pin, id, acc}).then(d=>{ if (!hayPendientes()) dibujarAdmin(d); })
       .catch(err=>{ alert(err.message); cargar(); });
     return;
   }
   const b = e.target.closest('button[data-k]'); if (!b) return;
   const it = items[b.dataset.k], d = Number(b.dataset.d);
   if (ADMIN) {
-    it.cantidad = Math.max(0, r1(it.cantidad + it.paso*d));
-    dibujarAdmin({items, reservas, actualizado: ult});
-    api({accion:'cambiar', pin, fila: it.fila, delta: d}).then(dibujarAdmin)
-      .catch(err=>{ alert('No se pudo guardar: '+err.message); cargar(); });
+    encolar(it, d);
   } else {
     pedido[it.nombre] = Math.max(0, r1((pedido[it.nombre]||0) + it.paso*d));
     dibujarCliente({items, actualizado: ult});
@@ -172,6 +198,7 @@ if (ADMIN) {
   try{pin=localStorage.getItem('pin')||''}catch(e){}
   if (pin) cargar(); else { $('login').hidden=false; $('upd').textContent='Modo panadero'; }
   setInterval(cargar, 30000);
+  window.addEventListener('beforeunload', e=>{ if (hayPendientes()) { e.preventDefault(); e.returnValue=''; } });
   $('entrar').onclick = ()=>{
     pin = $('pin').value.trim();
     if (!pin) { $('errPin').textContent='Escribí la clave'; return; }
