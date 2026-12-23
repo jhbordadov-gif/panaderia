@@ -19,6 +19,8 @@ main{padding:12px 16px 40px;max-width:520px;margin:auto}
 .prod .info{flex:1;min-width:0}
 .prod .ctr{margin-top:10px}
 .foto{width:104px;height:104px;object-fit:cover;border-radius:10px;flex:none;background:#efe6da}
+.mini{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#efe6da}
+.izq{display:flex;align-items:center;gap:10px;min-width:0}
 .precio{font-size:16px;font-weight:600;margin-bottom:6px}
 .total{font-size:18px;font-weight:600;margin-top:16px}
 .nom{font-size:16px;margin-bottom:4px}
@@ -29,11 +31,13 @@ main{padding:12px 16px 40px;max-width:520px;margin:auto}
 .qty{min-width:64px;text-align:center;font-weight:600;font-size:15px}
 .btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;margin-top:10px;text-align:center;text-decoration:none}
 .btn:disabled{opacity:.6}
+.chica{display:inline-block;width:auto;padding:8px 12px;font-size:14px;margin-top:8px}
 .wa{background:#25d366;color:#fff}
 .res{background:#7a4a1e;color:#fff}
 .sec{background:#fff;border:1px solid #d8c8b5;color:#2b2118}
 .fila{display:flex;gap:8px}.fila .btn{margin-top:8px}
 input{width:100%;padding:12px;font-size:16px;border:1px solid #d8c8b5;border-radius:10px;margin-top:6px}
+.oculto{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
 label{display:block;margin-top:12px;font-size:14px}
 .err{color:#b00020;font-size:14px;min-height:18px;margin-top:6px}
 .muted{color:#7a6a5a;font-size:13px}
@@ -50,6 +54,7 @@ label{display:block;margin-top:12px;font-size:14px}
   </div>
 
   <div id="lista"></div>
+  <input type="file" id="archivo" class="oculto" accept="image/*">
 
   <div id="pedido" hidden>
     <h2>Reservá tu pedido</h2>
@@ -80,7 +85,7 @@ const TXT = {ok:'Hay', poco:'Queda poco', no:'Agotado'};
 const $ = id => document.getElementById(id);
 const r1 = v => Math.round(v * 100) / 100;
 let pin = '', items = [], pedido = {}, ult = '', reservas = [], WA = '';
-let pend = {}, enviando = false, timer = null, idPedido = nuevoId();
+let pend = {}, enviando = false, subiendo = false, filaFoto = 0, timer = null, idPedido = nuevoId();
 
 function nuevoId(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -88,16 +93,34 @@ function plata(n){return '$'+String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))
 function est(it){return it.cantidad<=0?'no':it.cantidad<=it.poco?'poco':'ok';}
 function hora(a){ult=a;$('upd').textContent=a?'Actualizado: '+a+' hs':(ADMIN?'Modo panadero':'Stock aproximado');}
 function waUrl(txt){return 'https://wa.me/'+WA+'?text='+encodeURIComponent(txt);}
-function hayPendientes(){return enviando || Object.keys(pend).length > 0;}
+function hayPendientes(){return enviando || subiendo || Object.keys(pend).length > 0;}
 function textoQty(it){const q=pedido[it.nombre]||0; return q ? r1(q)+' '+it.unidad : '—';}
-function fotoHtml(f){
+function fotoHtml(f, cls){
   if (!f) return '';
   const src = /^https:\/\//i.test(f) ? f : 'fotos/' + encodeURIComponent(f);
-  return `<img class="foto" src="${esc(src)}" alt="" loading="lazy">`;
+  return `<img class="${cls || 'foto'}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
 }
 function cabecera(d){
   if (d.nombre) { $('titulo').textContent = d.nombre; document.title = d.nombre + (ADMIN ? ' · Panadero' : ''); }
   if (d.whatsapp) WA = d.whatsapp;
+}
+
+// Achica la foto antes de mandarla, así sube rápido aunque sea del celular
+function achicar(file, max){
+  return new Promise((ok, mal)=>{
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = ()=>{
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); mal(new Error('No se pudo leer la foto')); };
+    img.src = url;
+  });
 }
 
 async function api(datos){
@@ -160,8 +183,10 @@ function dibujarCliente(d){
 function dibujarAdmin(d){
   cabecera(d); $('login').hidden = true; items = d.items; reservas = d.reservas || []; hora(d.actualizado);
   let html = items.map((it,k)=>
-    `<div class="item"><div><div class="nom">${esc(it.nombre)}</div>
-     <span class="badge ${est(it)}">${TXT[est(it)]}</span></div>
+    `<div class="item"><div class="izq">${fotoHtml(it.foto,'mini')}<div>
+     <div class="nom">${esc(it.nombre)}</div>
+     <span class="badge ${est(it)}">${TXT[est(it)]}</span><br>
+     <button class="btn sec chica" data-foto="${k}">📷 ${it.foto ? 'Cambiar foto' : 'Agregar foto'}</button></div></div>
      <div class="ctr"><button data-k="${k}" data-d="-1" aria-label="Restar ${esc(it.nombre)}">−</button>
      <span class="qty">~${r1(it.cantidad)} ${esc(it.unidad)}</span>
      <button data-k="${k}" data-d="1" aria-label="Sumar ${esc(it.nombre)}">+</button></div></div>`
@@ -174,7 +199,7 @@ function dibujarAdmin(d){
      <div class="fila"><button class="btn sec" data-res="${Number(r.id)}" data-acc="entregar">Entregada</button>
      <button class="btn sec" data-res="${Number(r.id)}" data-acc="cancelar">Cancelar</button></div></div>`
   ).join('') : '<p class="muted">No hay reservas pendientes.</p>';
-  html += '<p class="muted">Para cambiar productos, precios o fotos, editá la hoja "Stock" en Google Sheets.</p>';
+  html += '<p class="muted">Para cambiar productos o precios, editá la hoja "Stock" en Google Sheets.</p>';
   $('lista').innerHTML = html;
 }
 
@@ -197,7 +222,7 @@ function mandar(){
   enviando = true;
   api({accion:'cambiar', pin, fila: Number(fila), delta}).then(d=>{
     enviando = false;
-    if (Object.keys(pend).length) mandar(); else dibujarAdmin(d);
+    if (Object.keys(pend).length) mandar(); else if (!subiendo) dibujarAdmin(d);
   }).catch(err=>{
     enviando = false; pend = {};
     alert('No se pudo guardar: ' + err.message + '\nRevisá los números en pantalla.');
@@ -209,6 +234,13 @@ function mandar(){
 $('lista').addEventListener('error', e=>{ if (e.target.tagName==='IMG') e.target.remove(); }, true);
 
 $('lista').addEventListener('click', e=>{
+  const fb = e.target.closest('button[data-foto]');
+  if (fb) {
+    if (subiendo) { alert('Esperá a que termine de subir la foto anterior.'); return; }
+    filaFoto = items[fb.dataset.foto].fila;
+    $('archivo').click();
+    return;
+  }
   const rb = e.target.closest('button[data-res]');
   if (rb) {
     const id = Number(rb.dataset.res), acc = rb.dataset.acc;
@@ -244,6 +276,23 @@ if (ADMIN) {
     cargar();
   };
   $('pin').oninput = ()=> $('errPin').textContent='';
+  $('archivo').onchange = async ()=>{
+    const f = $('archivo').files[0];
+    $('archivo').value = '';
+    if (!f || !filaFoto) return;
+    subiendo = true;
+    $('upd').textContent = 'Subiendo foto…';
+    try {
+      const imagen = await achicar(f, 800);
+      const d = await api({accion:'foto', pin, fila: filaFoto, imagen});
+      subiendo = false;
+      if (!hayPendientes()) dibujarAdmin(d);
+    } catch (err) {
+      subiendo = false;
+      alert('No se pudo subir la foto: ' + err.message);
+      cargar();
+    }
+  };
 } else {
   cargar();
   setInterval(cargar, 60000);
