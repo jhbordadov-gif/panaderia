@@ -41,9 +41,10 @@ main{padding:12px 16px 40px;max-width:520px;margin:auto}
 .res{background:#7a4a1e;color:#fff}
 .sec{background:#fff;border:1px solid #d8c8b5;color:#2b2118}
 .fila{display:flex;gap:8px}.fila .btn{margin-top:8px}
+.alias{background:#f3ede4;border-radius:10px;padding:12px;margin:10px 0}
 input{width:100%;padding:12px;font-size:16px;border:1px solid #d8c8b5;border-radius:10px;margin-top:6px}
 .oculto{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
-label{display:block;margin-top:12px;font-size:14px}
+label,.lbl{display:block;margin-top:12px;font-size:14px}
 .err{color:#b00020;font-size:14px;min-height:18px;margin-top:6px}
 .muted{color:#7a6a5a;font-size:13px}
 .pre{white-space:pre-line}
@@ -78,6 +79,11 @@ label{display:block;margin-top:12px;font-size:14px}
     <div class="total" id="total" aria-live="polite"></div>
     <label>Tu nombre<input id="cli" autocomplete="name"></label>
     <label>¿A qué hora pasás a buscarlo? (opcional)<input id="hora" placeholder="Ej: 18:30"></label>
+    <div class="lbl">¿Cómo vas a pagar?</div>
+    <div class="fila">
+      <button class="btn sec" data-pago="Efectivo">💵 Efectivo</button>
+      <button class="btn sec" data-pago="Transferencia">🏦 Transferencia</button>
+    </div>
     <div class="err" id="errPed" aria-live="polite"></div>
     <button class="btn res" id="enviar">Reservar</button>
     <button class="btn sec" id="consultar">Hacer una consulta por WhatsApp</button>
@@ -87,6 +93,11 @@ label{display:block;margin-top:12px;font-size:14px}
     <div class="item bloque">
       <div class="nom">¡Listo! Reserva N° <span id="nro"></span></div>
       <p class="pre" id="det"></p>
+      <div id="aliasBox" class="alias" hidden>
+        <div id="aliasTxt" style="font-weight:600"></div>
+        <button class="btn sec" id="copiar">Copiar alias</button>
+        <p class="muted">Entregamos el pedido cuando veamos la transferencia acreditada.</p>
+      </div>
       <p class="muted">Ya te lo apartamos. Mandanos un WhatsApp así te confirmamos:</p>
       <a class="btn wa" id="walink" target="_blank" rel="noopener">Avisar por WhatsApp</a>
       <button class="btn sec" id="otra">Hacer otra reserva</button>
@@ -102,7 +113,7 @@ const $ = id => document.getElementById(id);
 const r1 = v => Math.round(v * 100) / 100;
 let pin = '', items = [], pedido = {}, ult = '', reservas = [], WA = '';
 let pend = {}, enviando = false, subiendo = false, filaFoto = 0, timer = null, idPedido = nuevoId();
-let tiendaCerrada = false, msgCargado = false;
+let tiendaCerrada = false, msgCargado = false, pago = '', aliasActual = '';
 
 function nuevoId(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -131,6 +142,10 @@ function etiqueta(cerrado){
   $('estado').hidden = false;
   $('estado').className = 'estado ' + (cerrado ? 'cerrado' : 'abierto');
   $('estado').textContent = cerrado ? '🔒 Cerrado' : '🟢 Abierto';
+}
+function limpiarPago(){
+  pago = '';
+  document.querySelectorAll('button[data-pago]').forEach(x=> x.classList.remove('sel'));
 }
 
 // Achica la foto antes de mandarla, así sube rápido aunque sea del celular
@@ -360,19 +375,33 @@ if (ADMIN) {
 } else {
   cargar();
   setInterval(cargar, 60000);
+  // Botones de Efectivo / Transferencia: se marca el que toca
+  $('pedido').addEventListener('click', e=>{
+    const pb = e.target.closest('button[data-pago]'); if (!pb) return;
+    pago = pb.dataset.pago; idPedido = nuevoId();
+    document.querySelectorAll('button[data-pago]').forEach(x=> x.classList.toggle('sel', x === pb));
+    $('errPed').textContent = '';
+  });
   $('enviar').onclick = ()=>{
     const lista = items.filter(it=>pedido[it.nombre]>0)
       .map(it=>({nombre: it.nombre, cantidad: pedido[it.nombre]}));
     const nom = $('cli').value.trim(), h = $('hora').value.trim();
     if (!lista.length) { $('errPed').textContent='Elegí al menos un producto con el +'; return; }
     if (!nom) { $('errPed').textContent='Escribí tu nombre'; return; }
+    if (!pago) { $('errPed').textContent='Elegí cómo vas a pagar'; return; }
     $('errPed').textContent='';
     const b = $('enviar'); b.disabled = true; b.textContent = 'Reservando…';
-    api({accion:'reservar', nombre: nom, retira: h, pedido: lista, idPedido}).then(r=>{
+    api({accion:'reservar', nombre: nom, retira: h, pedido: lista, idPedido, pago}).then(r=>{
       b.disabled = false; b.textContent = 'Reservar';
       pedido = {}; idPedido = nuevoId();
       $('nro').textContent = r.id;
       $('det').textContent = r.detalle;
+      aliasActual = r.alias || '';
+      $('aliasBox').hidden = r.pago !== 'Transferencia';
+      $('aliasTxt').textContent = aliasActual ? 'Transferí al alias: ' + aliasActual : 'Te pasamos el alias por WhatsApp.';
+      $('copiar').hidden = !aliasActual;
+      $('copiar').textContent = 'Copiar alias';
+      limpiarPago();
       $('walink').href = waUrl(`¡Hola! Hice la reserva N° ${r.id}:\n${r.detalle}\nA nombre de: ${nom}` + (h ? `\nPaso a buscarlo: ${h}` : ''));
       $('pedido').hidden = true; $('listo').hidden = false;
       $('listo').scrollIntoView({behavior:'smooth'});
@@ -382,6 +411,11 @@ if (ADMIN) {
       $('errPed').textContent = err.message;
       cargar();
     });
+  };
+  $('copiar').onclick = ()=>{
+    const ok = ()=> $('copiar').textContent = '¡Copiado!';
+    if (navigator.clipboard) navigator.clipboard.writeText(aliasActual).then(ok).catch(()=> prompt('Copiá el alias:', aliasActual));
+    else prompt('Copiá el alias:', aliasActual);
   };
   $('otra').onclick = ()=>{ $('listo').hidden = true; $('pedido').hidden = tiendaCerrada; window.scrollTo(0,0); };
   $('consultar').onclick = ()=> window.open(waUrl('¡Hola! Quería hacer una consulta: '), '_blank');
