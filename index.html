@@ -12,6 +12,9 @@ header{background:#7a4a1e;color:#fff;padding:18px 16px}
 h1{margin:0;font-size:22px}
 h2{font-size:18px;margin:24px 0 4px}
 .sub{font-size:13px;opacity:.85;margin-top:4px}
+.estado{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:20px;margin-top:6px}
+.abierto{background:#e3f4dc;color:#2e6a12}.cerrado{background:#fbe2e2;color:#9b2323}
+.cartel{background:#fff3cd;border:1px solid #e8c766;color:#6b4e00;border-radius:12px;padding:12px 14px;margin:10px 0;font-size:15px;font-weight:600}
 main{padding:12px 16px 40px;max-width:520px;margin:auto}
 .item{background:#fff;border-radius:12px;padding:12px 14px;margin:10px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .bloque{display:block}
@@ -47,7 +50,11 @@ label{display:block;margin-top:12px;font-size:14px}
 </style>
 </head>
 <body>
-<header><h1 id="titulo">Panadería</h1><div class="sub" id="upd">Cargando…</div></header>
+<header>
+  <h1 id="titulo">Panadería</h1>
+  <div class="sub" id="upd">Cargando…</div>
+  <span id="estado" class="estado" hidden></span>
+</header>
 <main>
   <div id="login" hidden>
     <label>Clave del panadero<input id="pin" type="password"></label>
@@ -55,6 +62,13 @@ label{display:block;margin-top:12px;font-size:14px}
     <div class="err" id="errPin"></div>
   </div>
 
+  <div id="tienda" class="item bloque" hidden>
+    <div class="nom" id="estTienda"></div>
+    <label>Mensaje para cuando esté cerrada (opcional)<input id="msgTienda" maxlength="120" placeholder="Ej: Vuelvo en 10 minutos"></label>
+    <button class="btn res" id="btnTienda">Cerrar tienda</button>
+  </div>
+
+  <div id="cartel" class="cartel" hidden></div>
   <div id="lista"></div>
   <input type="file" id="archivo" class="oculto" accept="image/*">
 
@@ -88,6 +102,7 @@ const $ = id => document.getElementById(id);
 const r1 = v => Math.round(v * 100) / 100;
 let pin = '', items = [], pedido = {}, ult = '', reservas = [], WA = '';
 let pend = {}, enviando = false, subiendo = false, filaFoto = 0, timer = null, idPedido = nuevoId();
+let tiendaCerrada = false, msgCargado = false;
 
 function nuevoId(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -110,6 +125,12 @@ function fotoHtml(f, cls){
 function cabecera(d){
   if (d.nombre) { $('titulo').textContent = d.nombre; document.title = d.nombre + (ADMIN ? ' · Panadero' : ''); }
   if (d.whatsapp) WA = d.whatsapp;
+}
+// Etiqueta chica en el encabezado: Abierto / Cerrado
+function etiqueta(cerrado){
+  $('estado').hidden = false;
+  $('estado').className = 'estado ' + (cerrado ? 'cerrado' : 'abierto');
+  $('estado').textContent = cerrado ? '🔒 Cerrado' : '🟢 Abierto';
 }
 
 // Achica la foto antes de mandarla, así sube rápido aunque sea del celular
@@ -145,7 +166,7 @@ function cargar(){
     api({accion:'admin', pin}).then(d=>{ if (!hayPendientes()) dibujarAdmin(d); }).catch(err=>{
       if (/clave/i.test(err.message)) {
         try{localStorage.removeItem('pin')}catch(e){}
-        pin=''; $('lista').innerHTML=''; $('login').hidden=false;
+        pin=''; $('lista').innerHTML=''; $('tienda').hidden=true; $('login').hidden=false;
         $('errPin').textContent='Clave incorrecta';
       } else if (!items.length) {
         $('upd').textContent='No se pudo cargar. Revisá tu conexión.';
@@ -168,11 +189,15 @@ function dibujarTotal(){
 
 function dibujarCliente(d){
   cabecera(d); items = d.items; hora(d.actualizado);
+  tiendaCerrada = !!d.cerrado;
+  etiqueta(tiendaCerrada);
+  $('cartel').hidden = !tiendaCerrada;
+  $('cartel').textContent = '🔒 ' + (d.mensaje || 'Estamos cerrados por ahora.');
   items.forEach(it=>{
     if (it.estado==='no' && pedido[it.nombre]) { delete pedido[it.nombre]; idPedido = nuevoId(); }
   });
   $('lista').innerHTML = items.map((it,k)=>{
-    const ctr = it.estado==='no' ? '' :
+    const ctr = (it.estado==='no' || tiendaCerrada) ? '' :
       `<div class="ctr"><button data-k="${k}" data-d="-1" aria-label="Menos ${esc(it.nombre)}">−</button>
        <span class="qty">${esc(textoQty(it))}</span>
        <button data-k="${k}" data-d="1" aria-label="Más ${esc(it.nombre)}">+</button></div>`;
@@ -184,11 +209,19 @@ function dibujarCliente(d){
             ${badgeHtml(it.estado, it.horno)}${ctr}</div></div>`;
   }).join('');
   dibujarTotal();
-  if ($('listo').hidden) $('pedido').hidden = false;
+  if ($('listo').hidden) $('pedido').hidden = tiendaCerrada;
 }
 
 function dibujarAdmin(d){
   cabecera(d); $('login').hidden = true; items = d.items; reservas = d.reservas || []; hora(d.actualizado);
+  if (d.cerrado !== undefined) {
+    tiendaCerrada = !!d.cerrado;
+    etiqueta(tiendaCerrada);
+    $('tienda').hidden = false;
+    $('estTienda').textContent = tiendaCerrada ? '🔒 Tienda cerrada: los clientes no pueden reservar' : '🔓 Tienda abierta';
+    $('btnTienda').textContent = tiendaCerrada ? 'Abrir tienda' : 'Cerrar tienda';
+    if (!msgCargado) { $('msgTienda').value = d.mensaje || ''; msgCargado = true; }
+  }
   let html = items.map((it,k)=>
     `<div class="item"><div class="izq">${fotoHtml(it.foto,'mini')}<div>
      <div class="nom">${esc(it.nombre)}</div>
@@ -294,6 +327,19 @@ if (ADMIN) {
     cargar();
   };
   $('pin').oninput = ()=> $('errPin').textContent='';
+  // Un solo botón: si está abierta la cierra, si está cerrada la abre
+  $('btnTienda').onclick = async ()=>{
+    if (hayPendientes()) { alert('Esperá a que termine de guardar y probá de nuevo.'); return; }
+    const b = $('btnTienda'); b.disabled = true;
+    try {
+      const d = await api({accion:'tienda', pin, cerrado: !tiendaCerrada, mensaje: $('msgTienda').value.trim()});
+      dibujarAdmin(d);
+    } catch (err) {
+      alert(err.message); cargar();
+    } finally {
+      b.disabled = false;
+    }
+  };
   $('archivo').onchange = async ()=>{
     const f = $('archivo').files[0];
     $('archivo').value = '';
@@ -337,7 +383,7 @@ if (ADMIN) {
       cargar();
     });
   };
-  $('otra').onclick = ()=>{ $('listo').hidden = true; $('pedido').hidden = false; window.scrollTo(0,0); };
+  $('otra').onclick = ()=>{ $('listo').hidden = true; $('pedido').hidden = tiendaCerrada; window.scrollTo(0,0); };
   $('consultar').onclick = ()=> window.open(waUrl('¡Hola! Quería hacer una consulta: '), '_blank');
   ['cli','hora'].forEach(id=> $(id).oninput = ()=> $('errPed').textContent='');
 }
