@@ -26,12 +26,14 @@ main{padding:12px 16px 40px;max-width:520px;margin:auto}
 .nom{font-size:16px;margin-bottom:4px}
 .badge{display:inline-block;font-size:13px;padding:3px 10px;border-radius:20px;white-space:nowrap}
 .ok{background:#e3f4dc;color:#2e6a12}.poco{background:#fdf0d2;color:#8a5a00}.no{background:#fbe2e2;color:#9b2323}
+.horno{background:#ffe7cc;color:#a04a00}
 .ctr{display:flex;align-items:center;gap:8px}
 .ctr button{width:42px;height:42px;border-radius:50%;border:1px solid #d8c8b5;background:#fff;font-size:22px;line-height:1;color:#2b2118}
 .qty{min-width:64px;text-align:center;font-weight:600;font-size:15px}
 .btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;margin-top:10px;text-align:center;text-decoration:none}
 .btn:disabled{opacity:.6}
-.chica{display:inline-block;width:auto;padding:8px 12px;font-size:14px;margin-top:8px}
+.chica{display:inline-block;width:auto;padding:8px 12px;font-size:14px;margin:8px 6px 0 0}
+.sel{background:#7a4a1e!important;color:#fff!important;border-color:#7a4a1e!important}
 .wa{background:#25d366;color:#fff}
 .res{background:#7a4a1e;color:#fff}
 .sec{background:#fff;border:1px solid #d8c8b5;color:#2b2118}
@@ -95,6 +97,11 @@ function hora(a){ult=a;$('upd').textContent=a?'Actualizado: '+a+' hs':(ADMIN?'Mo
 function waUrl(txt){return 'https://wa.me/'+WA+'?text='+encodeURIComponent(txt);}
 function hayPendientes(){return enviando || subiendo || Object.keys(pend).length > 0;}
 function textoQty(it){const q=pedido[it.nombre]||0; return q ? r1(q)+' '+it.unidad : '—';}
+// Un solo cartel: si está en el horno, se muestra solo "Sale en un rato"
+function badgeHtml(estado, horno){
+  if (horno) return '<span class="badge horno">🔥 Sale en un rato</span>';
+  return `<span class="badge ${estado}">${TXT[estado]}</span>`;
+}
 function fotoHtml(f, cls){
   if (!f) return '';
   const src = /^https:\/\//i.test(f) ? f : 'fotos/' + encodeURIComponent(f);
@@ -174,7 +181,7 @@ function dibujarCliente(d){
     return `<div class="item prod">${fotoHtml(it.foto)}<div class="info">
             <div class="nom">${esc(it.nombre)}</div>
             <div class="precio">${precio}</div>
-            <span class="badge ${it.estado}">${TXT[it.estado]}</span>${ctr}</div></div>`;
+            ${badgeHtml(it.estado, it.horno)}${ctr}</div></div>`;
   }).join('');
   dibujarTotal();
   if ($('listo').hidden) $('pedido').hidden = false;
@@ -185,8 +192,9 @@ function dibujarAdmin(d){
   let html = items.map((it,k)=>
     `<div class="item"><div class="izq">${fotoHtml(it.foto,'mini')}<div>
      <div class="nom">${esc(it.nombre)}</div>
-     <span class="badge ${est(it)}">${TXT[est(it)]}</span><br>
-     <button class="btn sec chica" data-foto="${k}">📷 ${it.foto ? 'Cambiar foto' : 'Agregar foto'}</button></div></div>
+     ${badgeHtml(est(it), it.horno)}<br>
+     <button class="btn sec chica" data-foto="${k}">📷 ${it.foto ? 'Cambiar foto' : 'Agregar foto'}</button>
+     <button class="btn sec chica${it.horno ? ' sel' : ''}" data-horno="${k}">🔥 ${it.horno ? 'Quitar cartel' : 'Sale en un rato'}</button></div></div>
      <div class="ctr"><button data-k="${k}" data-d="-1" aria-label="Restar ${esc(it.nombre)}">−</button>
      <span class="qty">~${r1(it.cantidad)} ${esc(it.unidad)}</span>
      <button data-k="${k}" data-d="1" aria-label="Sumar ${esc(it.nombre)}">+</button></div></div>`
@@ -239,6 +247,16 @@ $('lista').addEventListener('click', e=>{
     if (subiendo) { alert('Esperá a que termine de subir la foto anterior.'); return; }
     filaFoto = items[fb.dataset.foto].fila;
     $('archivo').click();
+    return;
+  }
+  const hb = e.target.closest('button[data-horno]');
+  if (hb) {
+    if (hayPendientes()) { alert('Esperá a que termine de guardar y probá de nuevo.'); return; }
+    const it = items[hb.dataset.horno];
+    hb.disabled = true;
+    api({accion:'horno', pin, fila: it.fila, on: !it.horno})
+      .then(d=>{ if (!hayPendientes()) dibujarAdmin(d); })
+      .catch(err=>{ alert(err.message); cargar(); });
     return;
   }
   const rb = e.target.closest('button[data-res]');
